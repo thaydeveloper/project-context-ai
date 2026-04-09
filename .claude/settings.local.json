@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install:*)",
+      "Bash(node dist/cli.js init --path \"e:/Projetos-pessoal/npm-skill-context\")",
+      "Bash(node dist/cli.js status --path \"e:/Projetos-pessoal/npm-skill-context\")",
+      "Bash(node dist/cli.js update --path \"e:/Projetos-pessoal/npm-skill-context\")",
+      "Read(//e/Projetos-pessoal/**)",
+      "Bash(node dist/cli.js init --path \"e:/Projetos-pessoal/Ruview\")",
+      "Bash(node dist/cli.js status --path \"e:/Projetos-pessoal/Ruview\")"
+    ]
+  }
+}

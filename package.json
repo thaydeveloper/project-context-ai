@@ -1,0 +1,48 @@
+{
+  "name": "project-context-ai",
+  "version": "1.0.0",
+  "description": "Automatically maps your project and generates AI context files for Claude, Cursor, Copilot, Codex, Gemini, and Windsurf",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "project-context-ai": "dist/cli.js",
+    "pca": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/cli.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "ai",
+    "context",
+    "claude",
+    "cursor",
+    "copilot",
+    "codex",
+    "gemini",
+    "windsurf",
+    "project-mapping",
+    "developer-tools"
+  ],
+  "author": "Thaydeveloper",
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^12.1.0",
+    "chalk": "^5.3.0",
+    "glob": "^11.0.0",
+    "ora": "^8.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist"
+  ]
+}
