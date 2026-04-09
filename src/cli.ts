@@ -4,9 +4,10 @@ import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline";
 
 import { scanProject } from "./scanner/index.js";
-import { loadCache, saveCache, mergeContext } from "./context/store.js";
+import { loadCache, saveCache } from "./context/store.js";
 import { computeFileHashes, getChangedFiles } from "./context/hasher.js";
 import { generateAll, GENERATOR_TARGETS } from "./generators/index.js";
 import {
@@ -16,6 +17,7 @@ import {
   getUntrackedFiles,
 } from "./git/diff.js";
 import { installHook, uninstallHook } from "./git/hooks.js";
+import { detectIDE, getTargetLabel } from "./detect-ide.js";
 import { logger } from "./utils/logger.js";
 import type { GeneratorTarget } from "./types.js";
 
@@ -28,26 +30,92 @@ program
   )
   .version("1.0.0");
 
+// ─── Resolve target: flag > cache > auto-detect > prompt ───
+async function resolveTarget(
+  rootPath: string,
+  flagTarget?: string,
+  silent = false
+): Promise<GeneratorTarget[]> {
+  // 1. Explicit flag (--target claude or --all)
+  if (flagTarget === "all") return [...GENERATOR_TARGETS];
+  if (flagTarget) return [flagTarget as GeneratorTarget];
+
+  // 2. Cached preference from previous init
+  const cache = await loadCache(rootPath);
+  if (cache?.target) return [cache.target];
+
+  // 3. Auto-detect IDE from environment
+  const detected = await detectIDE(rootPath);
+  if (detected) {
+    if (!silent) {
+      logger.info(`Auto-detected: ${chalk.bold(getTargetLabel(detected.target))} (${detected.source})`);
+    }
+    return [detected.target];
+  }
+
+  // 4. Interactive prompt
+  if (silent) return [GENERATOR_TARGETS[0]]; // default to claude in silent mode
+
+  return [await promptTarget()];
+}
+
+async function promptTarget(): Promise<GeneratorTarget> {
+  console.log("");
+  console.log(chalk.bold("  Which AI/IDE are you using?"));
+  console.log("");
+
+  const options: { key: string; target: GeneratorTarget; label: string }[] = [
+    { key: "1", target: "claude", label: "Claude Code       → CLAUDE.md" },
+    { key: "2", target: "cursor", label: "Cursor             → .cursorrules" },
+    { key: "3", target: "copilot", label: "GitHub Copilot     → .github/copilot-instructions.md" },
+    { key: "4", target: "codex", label: "OpenAI Codex       → AGENTS.md" },
+    { key: "5", target: "gemini", label: "Google Gemini      → .gemini/STYLE_GUIDE.md" },
+    { key: "6", target: "windsurf", label: "Windsurf           → .windsurfrules" },
+  ];
+
+  for (const opt of options) {
+    console.log(`  ${chalk.cyan(opt.key)}) ${opt.label}`);
+  }
+  console.log("");
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise<string>((resolve) => {
+    rl.question(chalk.bold("  Choose (1-6): "), (ans) => {
+      rl.close();
+      resolve(ans.trim());
+    });
+  });
+
+  const selected = options.find((o) => o.key === answer || o.target === answer.toLowerCase());
+  if (!selected) {
+    logger.warn("Invalid selection. Defaulting to Claude.");
+    return "claude";
+  }
+
+  return selected.target;
+}
+
 // ─── INIT ──────────────────────────────────────────────────
 program
   .command("init")
-  .description("Scan the project and generate all AI context files")
+  .description("Scan the project and generate the AI context file")
   .option("-p, --path <path>", "Project root path", ".")
   .option(
-    "-t, --targets <targets>",
-    "Comma-separated list of targets (claude,cursor,copilot,codex,gemini,windsurf)",
-    ""
+    "-t, --target <target>",
+    "Target AI/IDE (claude, cursor, copilot, codex, gemini, windsurf, all)"
   )
+  .option("--all", "Generate for all AI/IDEs")
   .option("--no-hook", "Skip git hook installation")
   .action(async (opts) => {
     const rootPath = resolve(opts.path);
-    const targets = opts.targets
-      ? (opts.targets.split(",").map((t: string) => t.trim()) as GeneratorTarget[])
-      : undefined;
+    const flagTarget = opts.all ? "all" : opts.target;
 
     logger.heading("project-context-ai — Init");
     logger.dim(`Scanning: ${rootPath}`);
     console.log("");
+
+    // Resolve target before scanning (may prompt user)
+    const targets = await resolveTarget(rootPath, flagTarget);
 
     const spinner = ora("Scanning project...").start();
 
@@ -57,20 +125,25 @@ program
         `Scanned ${Object.keys(fileHashes).length} files, detected ${context.frameworks.length} frameworks`
       );
 
-      // Save cache
+      // Save cache with target preference
       const commitHash = isGitRepo(rootPath)
         ? getCurrentCommitHash(rootPath)
         : null;
-      await saveCache(rootPath, context, fileHashes, commitHash);
+      const savedTarget = targets.length === 1 ? targets[0] : null;
+      await saveCache(rootPath, context, fileHashes, commitHash, savedTarget);
       logger.success("Context cache saved to .context-ai/");
 
-      // Generate files
-      const genSpinner = ora("Generating AI context files...").start();
+      // Generate only for selected target(s)
+      const genSpinner = ora("Generating AI context file...").start();
       const outputs = await generateAll(rootPath, context, targets);
-      genSpinner.succeed(`Generated ${outputs.length} context files`);
+      genSpinner.succeed(
+        outputs.length === 1
+          ? `Generated ${getTargetLabel(outputs[0].target)}`
+          : `Generated ${outputs.length} context files`
+      );
 
       for (const output of outputs) {
-        logger.dim(`  → ${output.filePath} (${output.target})`);
+        logger.dim(`  → ${output.filePath}`);
       }
 
       // Install git hook
@@ -84,9 +157,9 @@ program
       }
 
       console.log("");
-      logger.success(chalk.bold("Done! AI context files generated."));
+      logger.success(chalk.bold("Done!"));
       logger.dim(
-        "Run `project-context-ai update` or commit to refresh context."
+        "Run `pca update` or commit to refresh context."
       );
     } catch (err: any) {
       spinner.fail("Scan failed");
@@ -113,26 +186,23 @@ program
     try {
       const cache = await loadCache(rootPath);
 
+      // Resolve target from cache or auto-detect
+      const targets = cache?.target ? [cache.target] : await resolveTarget(rootPath, undefined, silent);
+      const savedTarget = targets.length === 1 ? targets[0] : null;
+
       if (!cache || opts.full) {
-        // No cache or forced full scan — do a full scan
         if (!silent) {
           const spinner = ora("Full rescan...").start();
           const { context, fileHashes } = await scanProject(rootPath);
-          const commitHash = isGitRepo(rootPath)
-            ? getCurrentCommitHash(rootPath)
-            : null;
-          await saveCache(rootPath, context, fileHashes, commitHash);
-          const outputs = await generateAll(rootPath, context);
-          spinner.succeed(
-            `Full rescan complete. Updated ${outputs.length} files.`
-          );
+          const commitHash = isGitRepo(rootPath) ? getCurrentCommitHash(rootPath) : null;
+          await saveCache(rootPath, context, fileHashes, commitHash, savedTarget);
+          const outputs = await generateAll(rootPath, context, targets);
+          spinner.succeed(`Full rescan complete. Updated ${outputs.map((o) => o.filePath).join(", ")}`);
         } else {
           const { context, fileHashes } = await scanProject(rootPath);
-          const commitHash = isGitRepo(rootPath)
-            ? getCurrentCommitHash(rootPath)
-            : null;
-          await saveCache(rootPath, context, fileHashes, commitHash);
-          await generateAll(rootPath, context);
+          const commitHash = isGitRepo(rootPath) ? getCurrentCommitHash(rootPath) : null;
+          await saveCache(rootPath, context, fileHashes, commitHash, savedTarget);
+          await generateAll(rootPath, context, targets);
         }
         return;
       }
@@ -141,15 +211,12 @@ program
       let changedFiles: string[] = [];
 
       if (isGitRepo(rootPath) && cache.commitHash) {
-        // Use git diff
         changedFiles = getChangedFilesSinceCommit(rootPath, cache.commitHash);
         const untracked = getUntrackedFiles(rootPath);
         changedFiles = [...new Set([...changedFiles, ...untracked])];
       } else {
-        // Fallback: hash comparison
-        const { dirs, files } = await (
-          await import("./utils/files.js")
-        ).walkDirectory(rootPath);
+        const { walkDirectory } = await import("./utils/files.js");
+        const { files } = await walkDirectory(rootPath);
         const newHashes = await computeFileHashes(rootPath, files);
         const diff = getChangedFiles(cache.fileHashes, newHashes);
         changedFiles = [...diff.added, ...diff.modified];
@@ -164,20 +231,15 @@ program
         logger.info(`${changedFiles.length} files changed. Updating...`);
       }
 
-      // Re-scan with changed files awareness (full re-scan for now, but with cached hashes)
       const { context, fileHashes } = await scanProject(rootPath);
-      const commitHash = isGitRepo(rootPath)
-        ? getCurrentCommitHash(rootPath)
-        : null;
-
-      // Merge file hashes
+      const commitHash = isGitRepo(rootPath) ? getCurrentCommitHash(rootPath) : null;
       const mergedHashes = { ...cache.fileHashes, ...fileHashes };
-      await saveCache(rootPath, context, mergedHashes, commitHash);
-      const outputs = await generateAll(rootPath, context);
+      await saveCache(rootPath, context, mergedHashes, commitHash, savedTarget);
+      const outputs = await generateAll(rootPath, context, targets);
 
       if (!silent) {
         logger.success(
-          `Updated context (${changedFiles.length} changed files, ${outputs.length} files regenerated)`
+          `Updated ${outputs.map((o) => o.filePath).join(", ")} (${changedFiles.length} files changed)`
         );
       }
     } catch (err: any) {
@@ -191,31 +253,36 @@ program
 // ─── GENERATE ──────────────────────────────────────────────
 program
   .command("generate")
-  .description("Regenerate AI context files from cached context")
+  .description("Regenerate AI context file from cached context")
   .option("-p, --path <path>", "Project root path", ".")
-  .option(
-    "-t, --targets <targets>",
-    "Comma-separated list of targets",
-    ""
-  )
+  .option("-t, --target <target>", "Target AI/IDE (claude, cursor, copilot, codex, gemini, windsurf, all)")
+  .option("--all", "Generate for all AI/IDEs")
   .action(async (opts) => {
     const rootPath = resolve(opts.path);
-    const targets = opts.targets
-      ? (opts.targets.split(",").map((t: string) => t.trim()) as GeneratorTarget[])
-      : undefined;
 
     const cache = await loadCache(rootPath);
     if (!cache) {
-      logger.error("No context cache found. Run `project-context-ai init` first.");
+      logger.error("No context cache found. Run `pca init` first.");
       process.exit(1);
     }
 
+    const flagTarget = opts.all ? "all" : opts.target;
+    const targets = flagTarget
+      ? (flagTarget === "all" ? [...GENERATOR_TARGETS] : [flagTarget as GeneratorTarget])
+      : cache.target
+        ? [cache.target]
+        : await resolveTarget(rootPath);
+
     const spinner = ora("Generating...").start();
     const outputs = await generateAll(rootPath, cache.projectContext, targets);
-    spinner.succeed(`Generated ${outputs.length} context files`);
+    spinner.succeed(
+      outputs.length === 1
+        ? `Generated ${outputs[0].filePath}`
+        : `Generated ${outputs.length} context files`
+    );
 
     for (const output of outputs) {
-      logger.dim(`  → ${output.filePath} (${output.target})`);
+      logger.dim(`  → ${output.filePath}`);
     }
   });
 
@@ -231,11 +298,8 @@ hookCmd
   .action(async (opts) => {
     const rootPath = resolve(opts.path);
     const { installed, message } = await installHook(rootPath);
-    if (installed) {
-      logger.success(message);
-    } else {
-      logger.warn(message);
-    }
+    if (installed) logger.success(message);
+    else logger.warn(message);
   });
 
 hookCmd
@@ -245,11 +309,8 @@ hookCmd
   .action(async (opts) => {
     const rootPath = resolve(opts.path);
     const { removed, message } = await uninstallHook(rootPath);
-    if (removed) {
-      logger.success(message);
-    } else {
-      logger.warn(message);
-    }
+    if (removed) logger.success(message);
+    else logger.warn(message);
   });
 
 // ─── STATUS ────────────────────────────────────────────────
@@ -262,7 +323,7 @@ program
     const cache = await loadCache(rootPath);
 
     if (!cache) {
-      logger.warn("No context cache found. Run `project-context-ai init` first.");
+      logger.warn("No context cache found. Run `pca init` first.");
       return;
     }
 
@@ -270,22 +331,54 @@ program
 
     logger.heading("project-context-ai — Status");
     console.log("");
-    console.log(`  ${chalk.bold("Project:")} ${ctx.meta.name} (${ctx.meta.type})`);
-    console.log(`  ${chalk.bold("Languages:")} ${ctx.meta.languages.join(", ")}`);
-    console.log(
-      `  ${chalk.bold("Frameworks:")} ${ctx.frameworks.map((f) => f.name).join(", ") || "none"}`
-    );
-    console.log(
-      `  ${chalk.bold("Files tracked:")} ${Object.keys(cache.fileHashes).length}`
-    );
-    console.log(`  ${chalk.bold("Last updated:")} ${cache.lastUpdated}`);
-    console.log(
-      `  ${chalk.bold("Commit:")} ${cache.commitHash?.slice(0, 8) || "n/a"}`
-    );
-    console.log(
-      `  ${chalk.bold("Architecture:")} ${ctx.conventions.architecture}`
-    );
+    console.log(`  ${chalk.bold("Project:")}       ${ctx.meta.name} (${ctx.meta.type})`);
+    console.log(`  ${chalk.bold("Languages:")}     ${ctx.meta.languages.join(", ")}`);
+    console.log(`  ${chalk.bold("Frameworks:")}    ${ctx.frameworks.map((f) => f.name).join(", ") || "none"}`);
+    console.log(`  ${chalk.bold("Target:")}        ${cache.target ? getTargetLabel(cache.target) : "all"}`);
+    console.log(`  ${chalk.bold("Files tracked:")} ${Object.keys(cache.fileHashes).length}`);
+    console.log(`  ${chalk.bold("Last updated:")}  ${cache.lastUpdated}`);
+    console.log(`  ${chalk.bold("Commit:")}        ${cache.commitHash?.slice(0, 8) || "n/a"}`);
+    console.log(`  ${chalk.bold("Architecture:")}  ${ctx.conventions.architecture}`);
     console.log("");
+  });
+
+// ─── SWITCH ────────────────────────────────────────────────
+program
+  .command("switch")
+  .description("Switch to a different AI/IDE target")
+  .argument("[target]", "Target (claude, cursor, copilot, codex, gemini, windsurf)")
+  .option("-p, --path <path>", "Project root path", ".")
+  .action(async (target, opts) => {
+    const rootPath = resolve(opts.path);
+    const cache = await loadCache(rootPath);
+
+    if (!cache) {
+      logger.error("No context cache found. Run `pca init` first.");
+      process.exit(1);
+    }
+
+    const newTarget: GeneratorTarget = target
+      ? (target as GeneratorTarget)
+      : await promptTarget();
+
+    if (!GENERATOR_TARGETS.includes(newTarget)) {
+      logger.error(`Invalid target: ${newTarget}. Options: ${GENERATOR_TARGETS.join(", ")}`);
+      process.exit(1);
+    }
+
+    // Save new preference
+    await saveCache(
+      rootPath,
+      cache.projectContext,
+      cache.fileHashes,
+      cache.commitHash,
+      newTarget
+    );
+
+    // Regenerate for new target
+    const outputs = await generateAll(rootPath, cache.projectContext, [newTarget]);
+    logger.success(`Switched to ${getTargetLabel(newTarget)}`);
+    logger.dim(`  → ${outputs[0].filePath}`);
   });
 
 program.parse();

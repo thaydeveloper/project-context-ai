@@ -85,6 +85,7 @@ export interface ContextCache {
   version: string;
   lastUpdated: string;
   commitHash: string | null;
+  target: GeneratorTarget | null;
   projectContext: ProjectContext;
   fileHashes: Record<string, string>;
 }

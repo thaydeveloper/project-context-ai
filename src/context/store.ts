@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ContextCache, ProjectContext } from "../types.js";
+import type { ContextCache, GeneratorTarget, ProjectContext } from "../types.js";
 import { fileExists } from "../utils/files.js";
 
 const CONTEXT_DIR = ".context-ai";
@@ -35,7 +35,8 @@ export async function saveCache(
   rootPath: string,
   context: ProjectContext,
   fileHashes: Record<string, string>,
-  commitHash: string | null
+  commitHash: string | null,
+  target: GeneratorTarget | null = null
 ): Promise<void> {
   const dir = await ensureContextDir(rootPath);
 
@@ -43,6 +44,7 @@ export async function saveCache(
     version: CURRENT_VERSION,
     lastUpdated: new Date().toISOString(),
     commitHash,
+    target,
     projectContext: context,
     fileHashes,
   };

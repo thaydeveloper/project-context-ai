@@ -7,7 +7,16 @@
       "Bash(node dist/cli.js update --path \"e:/Projetos-pessoal/npm-skill-context\")",
       "Read(//e/Projetos-pessoal/**)",
       "Bash(node dist/cli.js init --path \"e:/Projetos-pessoal/Ruview\")",
-      "Bash(node dist/cli.js status --path \"e:/Projetos-pessoal/Ruview\")"
+      "Bash(node dist/cli.js status --path \"e:/Projetos-pessoal/Ruview\")",
+      "Bash(node dist/cli.js init --path \"e:/Projetos-pessoal/task-list\")",
+      "Bash(npx tsc:*)",
+      "Bash(rm -rf \"e:/Projetos-pessoal/Ruview/.context-ai\" \"e:/Projetos-pessoal/Ruview/CLAUDE.md\" \"e:/Projetos-pessoal/Ruview/.cursorrules\" \"e:/Projetos-pessoal/Ruview/.github/copilot-instructions.md\" \"e:/Projetos-pessoal/Ruview/AGENTS.md\" \"e:/Projetos-pessoal/Ruview/.gemini\" \"e:/Projetos-pessoal/Ruview/.windsurfrules\")",
+      "Bash(rm -rf \"e:/Projetos-pessoal/task-list/.context-ai\" \"e:/Projetos-pessoal/task-list/CLAUDE.md\" \"e:/Projetos-pessoal/task-list/.cursorrules\" \"e:/Projetos-pessoal/task-list/.github/copilot-instructions.md\" \"e:/Projetos-pessoal/task-list/AGENTS.md\" \"e:/Projetos-pessoal/task-list/.gemini\" \"e:/Projetos-pessoal/task-list/.windsurfrules\")",
+      "Bash(node dist/cli.js switch cursor)",
+      "Bash(node dist/cli.js status)",
+      "Bash(rm -rf .cursorrules CLAUDE.md AGENTS.md .windsurfrules .github .gemini)",
+      "Bash(node dist/cli.js switch claude)",
+      "Bash(node dist/cli.js update)"
     ]
   }
 }

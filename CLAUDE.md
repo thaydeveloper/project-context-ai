@@ -17,8 +17,8 @@ Automatically maps your project and generates AI context files for Claude, Curso
 ## Project Structure
 
 ```
-src/  — Main source code (3 files)
-  context/  — React context providers (2 files)
+src/  — Main source code (4 files)
+  context/  — Context / state providers (2 files)
   generators/  — generators directory (8 files)
   git/  — git directory (2 files)
   scanner/  — scanner directory (5 files)
